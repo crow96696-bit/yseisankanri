@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>生産進捗・目標管理（クラウド版）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body { font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; background: #f1f5f9; color: #0f172a; -webkit-tap-highlight-color: transparent; }
+    button, input, select, textarea { touch-action: manipulation; }
+    .inp { width: 100%; padding: .55rem .8rem; background: #fff; border: 1px solid #cbd5e1; border-radius: .75rem; font-size: 1rem; color: #0f172a; min-height: 46px; }
+    .inp:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.2); }
+    .btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: .35rem; padding: .5rem .85rem; border-radius: .75rem; font-weight: 700; font-size: .875rem; cursor: pointer; }
+    .btn-s { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: .25rem; padding: .35rem .65rem; border-radius: .5rem; font-weight: 700; font-size: .75rem; cursor: pointer; }
+    .mdl { position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.6); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+    .mdl.hidden { display: none; }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .toast { animation: fadeUp .2s ease-out forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- 1. Firebase初期設定画面（コード編集不要でスマホから貼付可能） -->
+  <div id="setup-screen" class="hidden flex-1 flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-lg max-w-lg w-full p-5 sm:p-6 space-y-4">
+      <div class="flex items-center gap-3">
+        <div class="w-12 h-12 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0"><i data-lucide="cloud-cog" class="w-7 h-7"></i></div>
+        <div><h1 class="text-xl font-extrabold">Firebase クラウド設定</h1><p class="text-xs text-slate-600">初回のみ接続情報を貼り付けてください</p></div>
+      </div>
+      <div class="text-xs sm:text-sm text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+        <p><strong>1.</strong> Firebaseコンソールで作成したウェブアプリの <code class="bg-slate-200 px-1 rounded">firebaseConfig = { ... }</code> を丸ごとコピーします。</p>
+        <p><strong>2.</strong> 下の枠にそのまま貼り付けて「接続を保存」を押してください。</p>
+      </div>
+      <textarea id="cfg-paste" rows="6" placeholder='const firebaseConfig = {&#10;  apiKey: "...",&#10;  authDomain: "...",&#10;  projectId: "...",&#10;  ...&#10;};' class="inp h-auto font-mono text-xs"></textarea>
+      <div id="cfg-err" class="hidden text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3"></div>
+      <button type="button" id="btn-save-cfg" class="btn w-full bg-blue-600 hover:bg-blue-700 text-white text-base">接続設定を保存して次へ</button>
+    </div>
+  </div>
+
+  <!-- 2. ログイン画面 -->
+  <div id="auth-screen" class="hidden flex-1 flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-lg max-w-md w-full p-6 space-y-5">
+      <div class="text-center space-y-1.5">
+        <div class="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center mx-auto"><i data-lucide="factory" class="w-8 h-8"></i></div>
+        <h1 class="text-2xl font-extrabold">生産進捗・目標管理</h1>
+        <p class="text-sm text-slate-600">クラウド同期版ログイン</p>
+      </div>
+      <form id="login-form" class="space-y-3.5">
+        <div><label for="login-email" class="block text-sm font-bold mb-1">メールアドレス</label><input type="email" id="login-email" required autocomplete="email" placeholder="factory@example.com" class="inp" /></div>
+        <div><label for="login-pass" class="block text-sm font-bold mb-1">パスワード</label><input type="password" id="login-pass" required autocomplete="current-password" placeholder="パスワード" class="inp" /></div>
+        <div id="login-err" class="hidden text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3"></div>
+        <button type="submit" id="login-btn" class="btn w-full bg-blue-600 hover:bg-blue-700 text-white text-base"><i data-lucide="log-in" class="w-5 h-5"></i><span>ログイン</span></button>
+      </form>
+      <div class="text-center pt-1">
+        <button type="button" id="btn-reset-cfg" class="text-xs text-slate-500 underline">Firebase接続設定を変更する</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. アプリ本体 -->
+  <div id="app-shell" class="hidden flex-1 flex flex-col">
+    <header class="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
+      <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0"><i data-lucide="factory" class="w-6 h-6"></i></div>
+          <div>
+            <h1 class="text-base sm:text-xl font-extrabold leading-tight">生産進捗・目標管理</h1>
+            <span id="sync-badge" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+              <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span><span id="sync-text">接続中...</span>
+            </span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 w-full sm:w-auto justify-end">
+          <a href="#data-sec" class="btn border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm"><i data-lucide="database" class="w-4 h-4"></i><span>CSV・共有</span></a>
+          <button type="button" id="btn-logout" class="btn border border-slate-300 bg-white text-slate-700 text-xs sm:text-sm"><i data-lucide="log-out" class="w-4 h-4"></i><span class="hidden sm:inline">ログアウト</span></button>
+          <button type="button" id="btn-open-add" class="btn flex-1 sm:flex-initial bg-blue-600 hover:bg-blue-700 text-white"><i data-lucide="plus-circle" class="w-5 h-5"></i><span>新規登録</span></button>
+        </div>
+      </div>
+    </header>
+
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
+      <section id="summary-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4"></section>
+
+      <section class="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-sm">
+        <div class="flex flex-col md:flex-row gap-2.5 md:items-center justify-between">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input type="text" id="search-input" placeholder="アイテム名・メモを検索..." class="inp pl-10 pr-9 bg-slate-50" />
+            <button type="button" id="btn-clr-s" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 p-1"><i data-lucide="x-circle" class="w-5 h-5"></i></button>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="sort-select" class="text-xs sm:text-sm font-bold text-slate-700 whitespace-nowrap">並び順:</label>
+            <select id="sort-select" class="inp sm:w-48 bg-slate-50 text-sm font-bold">
+              <option value="dueAsc">期限が近い順</option>
+              <option value="remainingDesc">残り数が多い順</option>
+              <option value="rateDesc">達成率順（高→低）</option>
+              <option value="rateAsc">達成率順（低→高）</option>
+              <option value="createdDesc">登録順（新→古）</option>
+              <option value="createdAsc">登録順（古→新）</option>
+            </select>
+          </div>
+        </div>
+        <div id="filter-bar" class="hidden mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span id="filter-txt" class="font-bold text-slate-700"></span>
+          <button type="button" id="btn-reset-f" class="text-blue-600 font-bold underline">絞り込み解除</button>
+        </div>
+      </section>
+
+      <section id="items-container" class="grid grid-cols-1 lg:grid-cols-2 gap-4"></section>
+
+      <section id="data-sec" class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div class="border-b border-slate-200 pb-2.5">
+          <h2 class="text-base sm:text-lg font-extrabold flex items-center gap-2"><i data-lucide="hard-drive-download" class="w-5 h-5 text-blue-600"></i><span>データ出力・他端末への設定共有</span></h2>
+          <p class="text-xs text-slate-600 mt-0.5">クラウドに自動同期されます。Excel用CSVやバックアップ、他端末用の共有URL作成が行えます。</p>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button type="button" id="btn-csv-sum" class="btn bg-emerald-50 border border-emerald-300 text-emerald-900"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i><span>進捗サマリーCSV</span></button>
+          <button type="button" id="btn-csv-log" class="btn bg-emerald-50 border border-emerald-300 text-emerald-900"><i data-lucide="calendar-days" class="w-4 h-4"></i><span>日別履歴CSV</span></button>
+          <button type="button" id="btn-bk-json" class="btn bg-blue-50 border border-blue-300 text-blue-900"><i data-lucide="download" class="w-4 h-4"></i><span>バックアップ(JSON)</span></button>
+          <button type="button" id="btn-rs-json" class="btn bg-slate-100 border border-slate-300 text-slate-900"><i data-lucide="upload" class="w-4 h-4"></i><span>データ復元(JSON)</span></button>
+          <input type="file" id="rs-file" accept=".json,application/json" class="hidden" />
+        </div>
+        <div class="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="btn-sample-ft" class="btn-s bg-amber-50 border border-amber-300 text-amber-900"><i data-lucide="sparkles" class="w-4 h-4"></i><span>サンプルデータを投入</span></button>
+            <button type="button" id="btn-share-cfg" class="btn-s bg-indigo-50 border border-indigo-300 text-indigo-900"><i data-lucide="share-2" class="w-4 h-4"></i><span>他端末用URLをコピー</span></button>
+          </div>
+          <span class="text-[11px] text-slate-500">※ CSVはExcel対応BOM付きUTF-8</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 登録・編集モーダル -->
+  <div id="item-modal" class="mdl hidden">
+    <div class="bg-white w-full max-w-xl rounded-2xl shadow-2xl max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+        <h3 id="item-m-title" class="text-lg font-extrabold"></h3>
+        <button type="button" data-close="item-modal" class="p-2 text-slate-500"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="item-form" class="p-5 space-y-3.5 overflow-y-auto flex-1">
+        <input type="hidden" id="f-id" />
+        <div><label class="block text-sm font-bold mb-1">アイテム名 *</label><input type="text" id="f-name" required placeholder="例：精密シャフト A-102" class="inp" /></div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div><label class="block text-sm font-bold mb-1">目標数 *</label><input type="number" id="f-target" required min="0.001" step="any" inputmode="decimal" placeholder="例：500" class="inp font-bold" /></div>
+          <div><label class="block text-sm font-bold mb-1">単位（選択＆手入力可） *</label><input type="text" id="f-unit" required value="個" class="inp" /></div>
+        </div>
+        <div id="unit-chips" class="flex flex-wrap gap-1.5"></div>
+        <div id="edit-rem-box" class="hidden rounded-xl border p-3 bg-blue-50 border-blue-200">
+          <div class="text-xs font-bold text-slate-600 flex justify-between"><span>変更後の残り必要数</span><span id="edit-cur-tot"></span></div>
+          <div id="edit-rem-val" class="text-lg font-extrabold text-blue-800 mt-0.5"></div>
+        </div>
+        <div>
+          <label class="block text-sm font-bold mb-1">期限日（任意）</label>
+          <input type="date" id="f-due" class="inp" />
+          <div id="due-chips" class="mt-2 flex flex-wrap gap-1.5"></div>
+          <div id="edit-ext-area" class="hidden mt-2 pt-2 border-t border-slate-200 flex flex-wrap gap-2 items-center">
+            <span class="text-xs font-bold text-slate-600">延長:</span>
+            <button type="button" data-ext="1" class="btn-s bg-blue-50 border border-blue-300 text-blue-800">+1日</button>
+            <button type="button" data-ext="3" class="btn-s bg-blue-50 border border-blue-300 text-blue-800">+3日</button>
+            <button type="button" data-ext="7" class="btn-s bg-blue-50 border border-blue-300 text-blue-800">+7日</button>
+          </div>
+        </div>
+        <div><label class="block text-sm font-bold mb-1">全体メモ（任意）</label><textarea id="f-memo" rows="2" placeholder="注意点やライン指示..." class="inp h-auto"></textarea></div>
+        <div class="pt-2 border-t border-slate-200 flex justify-end gap-2">
+          <button type="button" data-close="item-modal" class="btn border border-slate-300 bg-white text-slate-700">キャンセル</button>
+          <button type="submit" id="f-sub-btn" class="btn bg-blue-600 text-white px-6">登録する</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- メモ編集モーダル -->
+  <div id="memo-modal" class="mdl hidden">
+    <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+        <h3 class="text-lg font-extrabold">全体メモを編集</h3>
+        <button type="button" data-close="memo-modal" class="p-2 text-slate-500"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="memo-form" class="p-5 space-y-3">
+        <input type="hidden" id="m-id" />
+        <div id="m-name" class="text-sm font-bold bg-slate-100 px-3 py-2 rounded-lg"></div>
+        <textarea id="m-text" rows="4" placeholder="連絡事項や注意点を入力..." class="inp h-auto bg-amber-50/40 border-amber-300"></textarea>
+        <div class="flex justify-end gap-2">
+          <button type="button" data-close="memo-modal" class="btn border border-slate-300">キャンセル</button>
+          <button type="submit" class="btn bg-amber-500 text-white px-6">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 履歴修正モーダル -->
+  <div id="log-modal" class="mdl hidden">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+        <h3 class="text-lg font-extrabold">生産履歴を修正</h3>
+        <button type="button" data-close="log-modal" class="p-2 text-slate-500"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form id="log-form" class="p-5 space-y-3">
+        <input type="hidden" id="l-iid" /><input type="hidden" id="l-lid" />
+        <div id="l-name" class="text-sm font-bold bg-slate-100 px-3 py-2 rounded-lg"></div>
+        <div><label class="block text-sm font-bold mb-1">生産日</label><input type="date" id="l-date" required class="inp" /></div>
+        <div><label class="block text-sm font-bold mb-1">生産数（<span id="l-unit"></span>）</label><input type="number" id="l-qty" required min="0.001" step="any" inputmode="decimal" class="inp font-bold" /></div>
+        <div><label class="block text-sm font-bold mb-1">一言メモ</label><input type="text" id="l-note" class="inp" /></div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" data-close="log-modal" class="btn border border-slate-300">キャンセル</button>
+          <button type="submit" class="btn bg-blue-600 text-white px-6">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 確認モーダル -->
+  <div id="confirm-modal" class="mdl hidden">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
+      <div class="p-5 space-y-3">
+        <div class="flex items-start gap-3">
+          <div id="c-iw" class="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0"></div>
+          <div><h3 id="c-title" class="text-lg font-extrabold"></h3><p id="c-msg" class="text-sm text-slate-600 mt-1"></p></div>
+        </div>
+        <div id="c-det" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm space-y-1"></div>
+      </div>
+      <div class="bg-slate-50 px-5 py-3 flex justify-end gap-2 border-t border-slate-200">
+        <button type="button" id="c-no" class="btn border border-slate-300 bg-white">キャンセル</button>
+        <button type="button" id="c-ok" class="btn bg-red-600 text-white">実行</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-box" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-80 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+    import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+    // コードに直接貼り付ける場合はここを書き換えてもOK（未変更なら画面上の設定ボックスを使えます）
+    const HARDCODED_CFG = { apiKey: "", authDomain: "", projectId: "", storageBucket: "", messagingSenderId: "", appId: "" };
+
+    const CFG_KEY = "factory_fb_cfg_v1", UI_KEY = "factory_ui_v1", COL = "items";
+    let st = { items: [], filter: "all", sort: "dueAsc", search: "", openH: [] };
+    const drafts = {};
+    let cbOk = null, db = null, auth = null, unsub = null, activeCfg = null;
+
+    const p2 = n => String(n).padStart(2, "0");
+    const fDt = d => `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`;
+    const today = () => fDt(new Date());
+    const pDt = s => (/^\d{4}-\d{2}-\d{2}$/.test(s||"") ? new Date(...s.split("-").map((v,i)=>i===1?+v-1:+v)) : null);
+    const addD = (b, n) => { const d = pDt(b)||pDt(today()); d.setDate(d.getDate()+n); return fDt(d); };
+    const mEnd = () => { const n = new Date(); return fDt(new Date(n.getFullYear(), n.getMonth()+1, 0)); };
+    const dDiff = s => { const d = pDt(s), t = pDt(today()); return d && t ? Math.round((d-t)/86400000) : null; };
+    const dDisp = s => { const d = pDt(s); return d ? `${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}(${"日月火水木金土"[d.getDay()]})` : ""; };
+    const hhmm = () => { const n = new Date(); return `${p2(n.getHours())}:${p2(n.getMinutes())}`; };
+    const fStamp = () => { const n = new Date(); return `${n.getFullYear()}${p2(n.getMonth()+1)}${p2(n.getDate())}_${p2(n.getHours())}${p2(n.getMinutes())}`; };
+    const rN = v => (Number.isFinite(Number(v)) ? Math.round(Number(v)*1000)/1000 : 0);
+    const fN = v => rN(v).toLocaleString("ja-JP", { maximumFractionDigits: 3 });
+    const gId = p => (crypto?.randomUUID ? `${p}_${crypto.randomUUID()}` : `${p}_${Date.now()}_${Math.random().toString(36).slice(2,8)}`);
+    const esc = s => String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    const $ = id => document.getElementById(id);
+
+    const saveUi = () => { try { localStorage.setItem(UI_KEY, JSON.stringify({ filter: st.filter, sort: st.sort, search: st.search, openH: st.openH })); } catch {} };
+    const loadUi = () => {
+      try {
+        const p = JSON.parse(localStorage.getItem(UI_KEY) || "null");
+        if (!p) return;
+        if (["all","incomplete","urgent","completed"].includes(p.filter)) st.filter = p.filter;
+        if (["dueAsc","remainingDesc","rateDesc","rateAsc","createdDesc","createdAsc"].includes(p.sort)) st.sort = p.sort;
+        if (typeof p.search === "string") st.search = p.search;
+        if (Array.isArray(p.openH)) st.openH = p.openH;
+      } catch {}
+    };
+
+    const sanitize = raw => raw.filter(it => it && typeof it.name === "string").map(it => ({
+      id: typeof it.id === "string" && it.id ? it.id : gId("it"),
+      name: it.name.trim() || "名称未設定",
+      target: Math.max(0.001, rN(it.target || 1)),
+      unit: typeof it.unit === "string" && it.unit.trim() ? it.unit.trim() : "個",
+      dueDate: /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate||"") ? it.dueDate : "",
+      memo: typeof it.memo === "string" ? it.memo : "",
+      createdAt: typeof it.createdAt === "string" ? it.createdAt : new Date().toISOString(),
+      logs: Array.isArray(it.logs) ? it.logs.filter(l => l && Number(l.qty) > 0).map(l => ({
+        id: typeof l.id === "string" && l.id ? l.id : gId("lg"),
+        date: /^\d{4}-\d{2}-\d{2}$/.test(l.date||"") ? l.date : today(),
+        qty: rN(l.qty), note: typeof l.note === "string" ? l.note : "",
+        createdAt: typeof l.createdAt === "string" ? l.createdAt : new Date().toISOString()
+      })) : []
+    }));
+
+    function metrics(it) {
+      const total = rN((it.logs||[]).reduce((s,l) => s + (Number(l.qty)||0), 0));
+      const target = Math.max(0.001, rN(it.target)), done = total >= target, rem = done ? 0 : rN(target - total), exc = done ? rN(total - target) : 0, rate = rN((total/target)*100), diff = it.dueDate ? dDiff(it.dueDate) : null;
+      let badge = { t: "期限なし", c: "bg-slate-100 text-slate-600 border-slate-300", i: "calendar" };
+      if (done) badge = { t: it.dueDate ? `達成済（期限 ${dDisp(it.dueDate)}）` : "目標達成済", c: "bg-emerald-100 text-emerald-800 border-emerald-300", i: "check-circle-2" };
+      else if (diff !== null) {
+        if (diff < 0) badge = { t: `期限超過（${Math.abs(diff)}日遅れ）`, c: "bg-red-100 text-red-800 border-red-300", i: "alert-circle" };
+        else if (diff === 0) badge = { t: "本日期限", c: "bg-orange-100 text-orange-800 border-orange-300", i: "flame" };
+        else if (diff <= 3) badge = { t: `残り${diff}日（${dDisp(it.dueDate)}）`, c: "bg-amber-100 text-amber-900 border-amber-400", i: "clock" };
+        else badge = { t: `残り${diff}日（${dDisp(it.dueDate)}）`, c: "bg-blue-100 text-blue-800 border-blue-300", i: "calendar-clock" };
+      }
+      const pace = !done && diff !== null ? (diff >= 0 ? { over: false, days: diff+1, perDay: Math.ceil(rem/(diff+1)) } : { over: true, days: Math.abs(diff) }) : null;
+      return { total, target, done, rem, exc, rate, bar: Math.min(100, Math.max(0, rate)), diff, urg: !done && diff !== null && diff <= 3, badge, pace };
+    }
+
+    function setSync(pending, cache, err = "") {
+      const b = $("sync-badge"), d = $("sync-dot"), t = $("sync-text");
+      if (err) { b.className = "inline-flex items-center gap-1.5 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full"; d.className = "w-2 h-2 rounded-full bg-red-500"; t.textContent = err; return; }
+      if (pending) { b.className = "inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full"; d.className = "w-2 h-2 rounded-full bg-amber-500 animate-pulse"; t.textContent = "同期中..."; return; }
+      b.className = "inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full"; d.className = "w-2 h-2 rounded-full bg-emerald-500"; t.textContent = cache ? `オフライン (${hhmm()})` : `クラウド同期済 (${hhmm()})`;
+    }
+
+    function toast(msg, tp = "info") {
+      const el = document.createElement("div");
+      el.className = `toast pointer-events-auto px-4 py-3 rounded-xl text-white text-sm font-bold shadow-lg ${tp==="success"?"bg-emerald-700":tp==="error"?"bg-red-700":"bg-slate-900"}`;
+      el.textContent = msg; $("toast-box").appendChild(el); setTimeout(() => el.remove(), 3000);
+    }
+
+    function openConfirm({ title, msg, det = "", okTxt = "実行", okCls = "bg-red-600", icon = "alert-triangle", iCls = "bg-red-100 text-red-600", onOk }) {
+      $("c-title").textContent = title; $("c-msg").textContent = msg;
+      $("c-det").innerHTML = det; $("c-det").classList.toggle("hidden", !det);
+      $("c-iw").className = `w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${iCls}`;
+      $("c-iw").innerHTML = `<i data-lucide="${icon}" class="w-5 h-5"></i>`;
+      $("c-ok").textContent = okTxt; $("c-ok").className = `btn text-white ${okCls}`;
+      cbOk = onOk; $("confirm-modal").classList.remove("hidden"); lucide?.createIcons();
+    }
+
+    function renderSummary() {
+      let all = st.items.length, inc = 0, urg = 0, done = 0;
+      st.items.forEach(it => { const m = metrics(it); if (m.done) done++; else { inc++; if (m.urg) urg++; } });
+      const cards = [
+        ["all","全アイテム",all,"layers","bg-blue-50 border-blue-600 ring-2 ring-blue-500/30","bg-white border-slate-200","text-slate-900"],
+        ["incomplete","未完了",inc,"loader","bg-indigo-50 border-indigo-600 ring-2 ring-indigo-500/30","bg-white border-slate-200","text-indigo-700"],
+        ["urgent","期限間近・超過",urg,"alert-triangle","bg-orange-50 border-orange-600 ring-2 ring-orange-500/30",urg?"bg-white border-orange-300":"bg-white border-slate-200",urg?"text-orange-700":"text-slate-700"],
+        ["completed","達成済",done,"check-circle-2","bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/30","bg-white border-slate-200","text-emerald-700"]
+      ];
+      $("summary-cards").innerHTML = cards.map(([k,l,c,ic,a,b,nc]) => `
+        <button type="button" data-act="flt" data-k="${k}" class="text-left rounded-2xl border p-3.5 shadow-sm flex items-center justify-between gap-2 min-h-[74px] ${st.filter===k?a:b}">
+          <div><div class="text-xs sm:text-sm font-bold text-slate-600">${l}</div><div class="text-2xl sm:text-3xl font-extrabold ${nc}">${c}<span class="text-xs font-bold text-slate-500 ml-1">件</span></div></div>
+          <i data-lucide="${ic}" class="w-6 h-6 text-slate-500 shrink-0"></i>
+        </button>`).join("");
+    }
+
+    function renderItems() {
+      const kw = st.search.trim().toLowerCase();
+      const list = st.items.map(it => ({ it, m: metrics(it) })).filter(({ it, m }) => {
+        if (st.filter === "incomplete" && m.done) return false;
+        if (st.filter === "completed" && !m.done) return false;
+        if (st.filter === "urgent" && !m.urg) return false;
+        if (kw && !it.name.toLowerCase().includes(kw) && !(it.memo||"").toLowerCase().includes(kw) && !(it.logs||[]).some(l => (l.note||"").toLowerCase().includes(kw))) return false;
+        return true;
+      });
+      list.sort((a,b) => {
+        const ma = a.m, mb = b.m;
+        if (st.sort === "dueAsc") { if (ma.done !== mb.done) return ma.done ? 1 : -1; const da = a.it.dueDate||"9999-12-31", db = b.it.dueDate||"9999-12-31"; return da!==db ? da.localeCompare(db) : mb.rem-ma.rem; }
+        if (st.sort === "remainingDesc") return mb.rem - ma.rem;
+        if (st.sort === "rateDesc") return mb.rate - ma.rate;
+        if (st.sort === "rateAsc") return ma.rate - mb.rate;
+        if (st.sort === "createdAsc") return (a.it.createdAt||"").localeCompare(b.it.createdAt||"");
+        return (b.it.createdAt||"").localeCompare(a.it.createdAt||"");
+      });
+
+      const lb = { all:"全アイテム", incomplete:"未完了", urgent:"期限間近・超過", completed:"達成済" };
+      if (st.filter !== "all" || kw) {
+        const ps = []; if (st.filter !== "all") ps.push(lb[st.filter]); if (kw) ps.push(`「${st.search.trim()}」`);
+        $("filter-txt").textContent = `${ps.join(" ／ ")}（${list.length}件）`; $("filter-bar").classList.remove("hidden");
+      } else $("filter-bar").classList.add("hidden");
+
+      const box = $("items-container");
+      if (!st.items.length) {
+        box.innerHTML = `<div class="col-span-full bg-white border-2 border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-4">
+          <h2 class="text-xl font-extrabold">まだ生産アイテムがありません</h2>
+          <p class="text-sm text-slate-600">新規登録するか、サンプルデータを投入してください。</p>
+          <div class="flex flex-col sm:flex-row justify-center gap-2.5">
+            <button type="button" data-act="add" class="btn bg-blue-600 text-white px-6">最初のアイテムを登録</button>
+            <button type="button" data-act="smp" class="btn bg-amber-100 border border-amber-300 text-amber-900 px-6">サンプルデータを投入</button>
+          </div></div>`;
+        lucide?.createIcons(); return;
+      }
+      if (!list.length) {
+        box.innerHTML = `<div class="col-span-full bg-white border rounded-2xl p-8 text-center space-y-3"><h3 class="text-lg font-extrabold">該当アイテムがありません</h3><button type="button" data-act="rst" class="btn bg-slate-800 text-white">すべて表示</button></div>`;
+        lucide?.createIcons(); return;
+      }
+
+      const t = today();
+      box.innerHTML = list.map(({ it, m }) => {
+        const idE = esc(it.id), uE = esc(it.unit), openH = st.openH.includes(it.id), dr = drafts[it.id] || { date: t, qty: "", note: "" };
+        const logs = [...(it.logs||[])].sort((a,b) => b.date!==a.date ? b.date.localeCompare(a.date) : (b.createdAt||"").localeCompare(a.createdAt||""));
+        const kpi = m.done
+          ? `<div class="rounded-xl bg-emerald-50 border-2 border-emerald-400 px-4 py-3 text-emerald-900 flex items-center gap-2"><i data-lucide="party-popper" class="w-7 h-7 text-emerald-600 shrink-0"></i><div class="text-xl font-extrabold">目標達成！<span class="text-base ml-1">（${m.exc>0?`＋${fN(m.exc)} ${uE} 超過`:"ぴったり達成"}）</span></div></div>`
+          : `<div class="rounded-xl border px-4 py-3 ${m.diff!==null&&m.diff<0?"bg-red-50 border-red-300":m.diff===0?"bg-orange-50 border-orange-300":"bg-blue-50/70 border-blue-200"}"><div class="text-xs font-bold text-slate-600">現在の残数</div><div class="flex flex-wrap items-baseline gap-1.5"><span class="text-base font-extrabold">目標まであと</span><span class="text-3xl sm:text-4xl font-black ${m.diff!==null&&m.diff<0?"text-red-700":m.diff===0?"text-orange-700":"text-blue-700"}">${fN(m.rem)}</span><span class="text-lg font-extrabold">${uE}</span></div></div>`;
+        const pace = m.pace ? (m.pace.over ? `<div class="text-xs sm:text-sm font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">期限を${m.pace.days}日超過（残り ${fN(m.rem)} ${uE}）</div>` : `<div class="text-xs sm:text-sm font-bold text-slate-700 bg-slate-100 rounded-xl px-3 py-2">期限まで（本日含む残り${m.pace.days}日）1日あたり <strong class="text-blue-700">約${fN(m.pace.perDay)} ${uE}</strong> ペース</div>`) : "";
+        const memo = it.memo.trim() ? `<div class="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-sm text-amber-950 whitespace-pre-wrap break-words">📝 ${esc(it.memo)}</div>` : "";
+        const lHtml = !logs.length ? `<div class="text-sm text-slate-500 text-center py-3">生産記録がありません</div>` : logs.map(l => `
+          <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
+            <div class="min-w-0 flex-1"><span class="text-xs font-bold bg-slate-100 px-2 py-0.5 rounded mr-1.5">${dDisp(l.date)}</span><span class="font-extrabold">+${fN(l.qty)} ${uE}</span>${l.note?`<div class="text-xs text-slate-600 mt-1 break-words">${esc(l.note)}</div>`:""}</div>
+            <div class="flex gap-1.5 shrink-0"><button type="button" data-act="el" data-id="${idE}" data-lid="${esc(l.id)}" class="btn-s border border-slate-300 bg-slate-50">修正</button><button type="button" data-act="dl" data-id="${idE}" data-lid="${esc(l.id)}" class="btn-s border border-red-200 bg-red-50 text-red-700">削除</button></div>
+          </div>`).join("");
+
+        return `<article class="bg-white border ${m.done?"border-emerald-300":"border-slate-200"} rounded-2xl shadow-sm overflow-hidden flex flex-col">
+          <div class="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-1.5">
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-bold ${m.badge.c}"><i data-lucide="${m.badge.i}" class="w-3.5 h-3.5"></i><span>${m.badge.t}</span></span>
+            <div class="flex gap-1.5 flex-wrap">
+              <button type="button" data-act="ei" data-id="${idE}" class="btn-s bg-white border border-slate-300">✏️ 編集・期限変更</button>
+              <button type="button" data-act="em" data-id="${idE}" class="btn-s bg-white border border-slate-300">📝 メモ</button>
+              <button type="button" data-act="di" data-id="${idE}" class="btn-s bg-white border border-slate-300 text-red-700">🗑️ 削除</button>
+            </div>
+          </div>
+          <div class="p-4 space-y-3 flex-1 flex flex-col">
+            <h2 class="text-xl font-extrabold break-words">${esc(it.name)}</h2>
+            ${kpi}
+            <div class="space-y-1">
+              <div class="flex justify-between text-sm font-bold"><span>累計：${fN(m.total)} ${uE} / 目標：${fN(m.target)} ${uE}</span><span class="${m.done?"text-emerald-700":"text-blue-700"}">${fN(m.rate)}%</span></div>
+              <div class="w-full h-3.5 bg-slate-200 rounded-full overflow-hidden"><div class="h-full ${m.done?"bg-emerald-500":"bg-blue-600"}" style="width:${m.bar}%"></div></div>
+            </div>
+            ${pace}${memo}
+            <form data-act="alog" data-id="${idE}" class="mt-auto pt-3 border-t border-slate-200 space-y-2">
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input type="date" name="date" data-df="date" data-id="${idE}" value="${esc(dr.date||t)}" required class="inp sm:col-span-5 text-sm font-bold bg-slate-50" />
+                <input type="number" name="qty" data-df="qty" data-id="${idE}" value="${esc(dr.qty)}" min="0.001" step="any" inputmode="decimal" placeholder="生産数 (${uE})" required class="inp sm:col-span-7 font-extrabold" />
+              </div>
+              <div class="grid grid-cols-6 gap-1.5">
+                ${[1,5,10,50,100].map(v => `<button type="button" data-act="qa" data-id="${idE}" data-amt="${v}" class="btn bg-blue-50 border border-blue-200 text-blue-800 px-0">+${v}</button>`).join("")}
+                <button type="button" data-act="qc" data-id="${idE}" class="btn bg-slate-100 border border-slate-300 text-slate-600 text-xs px-0">クリア</button>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input type="text" name="note" data-df="note" data-id="${idE}" value="${esc(dr.note)}" placeholder="一言メモ（任意）" class="inp text-sm bg-slate-50 flex-1" />
+                <button type="submit" class="btn sm:w-32 bg-blue-600 text-white">記録する</button>
+              </div>
+            </form>
+            <div>
+              <button type="button" data-act="togh" data-id="${idE}" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-slate-100 text-sm font-bold min-h-[40px]">
+                <span>日別の生産履歴（${logs.length}件）</span><i data-lucide="${openH?"chevron-up":"chevron-down"}" class="w-4 h-4"></i>
+              </button>
+              <div class="${openH?"block":"hidden"} mt-2 space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-2 max-h-60 overflow-y-auto">${lHtml}</div>
+            </div>
+          </div>
+        </article>`;
+      }).join("");
+      lucide?.createIcons();
+    }
+
+    const renderAll = () => { renderSummary(); renderItems(); };
+
+    function syncUnitChips() {
+      const cur = $("f-unit").value.trim();
+      document.querySelectorAll("[data-u]").forEach(b => { b.className = `btn-s border ${b.dataset.u===cur?"bg-blue-600 text-white border-blue-600":"bg-slate-100 text-slate-700 border-slate-300"}`; });
+    }
+    function updateEditRem() {
+      const id = $("f-id").value, it = id ? st.items.find(x => x.id === id) : null;
+      if (!it) { $("edit-rem-box").classList.add("hidden"); return; }
+      $("edit-rem-box").classList.remove("hidden");
+      const tot = metrics(it).total, nt = Number($("f-target").value), u = $("f-unit").value.trim() || "個";
+      $("edit-cur-tot").textContent = `累計: ${fN(tot)} ${u}`;
+      const el = $("edit-rem-val");
+      if (!Number.isFinite(nt) || nt <= 0) { el.className = "text-sm font-bold text-red-600"; el.textContent = "有効な目標数を入力"; }
+      else if (tot >= nt) { el.className = "text-lg font-extrabold text-emerald-700"; el.textContent = `目標達成済（＋${fN(tot-nt)} ${u}）`; }
+      else { el.className = "text-lg font-extrabold text-blue-800"; el.textContent = `あと ${fN(nt-tot)} ${u} 必要`; }
+    }
+    function openItemModal(id = null) {
+      const it = id ? st.items.find(x => x.id === id) : null;
+      $("item-m-title").textContent = it ? "編集・期限変更" : "新規アイテム登録";
+      $("f-sub-btn").textContent = it ? "変更を保存" : "登録する";
+      $("f-id").value = it?it.id:""; $("f-name").value = it?it.name:""; $("f-target").value = it?it.target:"";
+      $("f-unit").value = it?it.unit:"個"; $("f-due").value = it?(it.dueDate||""):""; $("f-memo").value = it?(it.memo||""):"";
+      $("edit-ext-area").classList.toggle("hidden", !it);
+      syncUnitChips(); updateEditRem(); $("item-modal").classList.remove("hidden");
+    }
+
+    const dl = (n, c, m) => { const u = URL.createObjectURL(new Blob([c],{type:m})), a = Object.assign(document.createElement("a"),{href:u,download:n}); document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),1000); };
+    const csvC = v => { const s = String(v??""); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
+    const mkCsv = (h, rs) => "\uFEFF" + [h.map(csvC).join(","), ...rs.map(r => r.map(csvC).join(","))].join("\r\n");
+
+    async function writeDb(fn) {
+      try { await fn(); } catch (e) { console.error(e); toast(`保存エラー: ${e.message}`, "error"); }
+    }
+
+    async function putSamples() {
+      const t = today();
+      const smp = [
+        { id: gId("it"), name: "精密シャフト A-102", target: 500, unit: "本", dueDate: addD(t,2), memo: "第2ライン優先。検品徹底。", createdAt: new Date(Date.now()-4e5).toISOString(), logs: [{ id: gId("lg"), date: addD(t,-1), qty: 240, note: "順調", createdAt: new Date(Date.now()-2e5).toISOString() }, { id: gId("lg"), date: t, qty: 80, note: "午前分", createdAt: new Date(Date.now()-9e4).toISOString() }] },
+        { id: gId("it"), name: "アルミ筐体カバー B-20", target: 200, unit: "個", dueDate: t, memo: "17:00出荷便向け。", createdAt: new Date(Date.now()-3e5).toISOString(), logs: [{ id: gId("lg"), date: t, qty: 155, note: "バリ取り済", createdAt: new Date(Date.now()-8e4).toISOString() }] },
+        { id: gId("it"), name: "制御基板ユニット X5", target: 100, unit: "台", dueDate: addD(t,-1), memo: "本日中に残りを完了予定。", createdAt: new Date(Date.now()-5e5).toISOString(), logs: [{ id: gId("lg"), date: addD(t,-2), qty: 80, note: "検査済", createdAt: new Date(Date.now()-2.5e5).toISOString() }] },
+        { id: gId("it"), name: "梱包セット Type-C", target: 120, unit: "箱", dueDate: addD(t,6), memo: "", createdAt: new Date(Date.now()-2e5).toISOString(), logs: [{ id: gId("lg"), date: t, qty: 130, note: "完了", createdAt: new Date(Date.now()-7e4).toISOString() }] }
+      ];
+      const run = () => writeDb(async () => {
+        const b = writeBatch(db);
+        smp.forEach(it => b.set(doc(db, COL, it.id), it));
+        await b.commit(); toast("サンプルをクラウドへ投入しました", "success");
+      });
+      if (!st.items.length) run();
+      else openConfirm({ title: "サンプル追加", msg: "現在のデータにサンプル4件を追加しますか？", okTxt: "追加する", okCls: "bg-blue-600", icon: "sparkles", iCls: "bg-amber-100 text-amber-600", onOk: run });
+    }
+
+    function startFirebase(cfg) {
+      activeCfg = cfg;
+      const app = initializeApp(cfg);
+      auth = getAuth(app);
+      db = getFirestore(app);
+
+      onAuthStateChanged(auth, user => {
+        if (unsub) { unsub(); unsub = null; }
+        $("setup-screen").classList.add("hidden");
+        if (!user) {
+          $("app-shell").classList.add("hidden");
+          $("auth-screen").classList.remove("hidden");
+          lucide?.createIcons();
+          return;
+        }
+        $("auth-screen").classList.add("hidden");
+        $("app-shell").classList.remove("hidden");
+        unsub = onSnapshot(collection(db, COL), { includeMetadataChanges: true }, snap => {
+          st.items = sanitize(snap.docs.map(d => ({ ...d.data(), id: d.id })));
+          setSync(snap.metadata.hasPendingWrites, snap.metadata.fromCache);
+          renderAll();
+        }, err => {
+          console.error(err);
+          setSync(false, false, "読込権限エラー");
+          toast("Firestoreルールを確認してください", "error");
+        });
+      });
+    }
+
+    function initUi() {
+      loadUi();
+      $("unit-chips").innerHTML = ["個","台","箱","ロット","セット","本","枚"].map(u => `<button type="button" data-u="${u}" class="btn-s border"></button>`).join("");
+      document.querySelectorAll("[data-u]").forEach(b => { b.textContent = b.dataset.u; b.onclick = () => { $("f-unit").value = b.dataset.u; syncUnitChips(); updateEditRem(); }; });
+      $("due-chips").innerHTML = [["today","今日"],["tomorrow","明日"],["plus3","+3日"],["plus7","+7日"],["monthEnd","今月末"],["none","期限なし"]].map(([k,l]) => `<button type="button" data-d="${k}" class="btn-s bg-slate-100 border border-slate-300">${l}</button>`).join("");
+      document.querySelectorAll("[data-d]").forEach(b => b.onclick = () => { const t = today(), m = { today: t, tomorrow: addD(t,1), plus3: addD(t,3), plus7: addD(t,7), monthEnd: mEnd(), none: "" }; $("f-due").value = m[b.dataset.d]; });
+      document.querySelectorAll("[data-ext]").forEach(b => b.onclick = () => { $("f-due").value = addD($("f-due").value || today(), Number(b.dataset.ext)); });
+      document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => $(b.dataset.close).classList.add("hidden"));
+      ["item-modal","memo-modal","log-modal","confirm-modal"].forEach(id => $(id).onclick = e => { if (e.target === $(id)) $(id).classList.add("hidden"); });
+
+      $("c-no").onclick = () => { cbOk = null; $("confirm-modal").classList.add("hidden"); };
+      $("c-ok").onclick = () => { const f = cbOk; cbOk = null; $("confirm-modal").classList.add("hidden"); f?.(); };
+      $("f-target").oninput = updateEditRem;
+      $("f-unit").oninput = () => { syncUnitChips(); updateEditRem(); };
+      $("btn-open-add").onclick = () => openItemModal(null);
+      $("btn-sample-ft").onclick = putSamples;
+      $("btn-logout").onclick = () => signOut(auth);
+      $("btn-reset-cfg").onclick = () => { localStorage.removeItem(CFG_KEY); location.reload(); };
+
+      const sI = $("search-input"), sC = $("btn-clr-s");
+      sI.value = st.search; sC.classList.toggle("hidden", !sI.value); $("sort-select").value = st.sort;
+      sI.oninput = () => { st.search = sI.value; sC.classList.toggle("hidden", !sI.value); saveUi(); renderItems(); };
+      sC.onclick = () => { sI.value = ""; st.search = ""; sC.classList.add("hidden"); saveUi(); renderItems(); };
+      $("sort-select").onchange = e => { st.sort = e.target.value; saveUi(); renderItems(); };
+      $("btn-reset-f").onclick = () => { st.filter = "all"; st.search = ""; sI.value = ""; sC.classList.add("hidden"); saveUi(); renderAll(); };
+
+      $("login-form").onsubmit = async e => {
+        e.preventDefault();
+        $("login-err").classList.add("hidden");
+        $("login-btn").disabled = true;
+        try {
+          await signInWithEmailAndPassword(auth, $("login-email").value.trim(), $("login-pass").value);
+        } catch (err) {
+          $("login-err").textContent = "メールアドレスまたはパスワードが正しくありません（" + err.code + "）";
+          $("login-err").classList.remove("hidden");
+        } finally { $("login-btn").disabled = false; }
+      };
+
+      $("item-form").onsubmit = e => {
+        e.preventDefault();
+        const id = $("f-id").value, name = $("f-name").value.trim(), target = rN($("f-target").value), unit = $("f-unit").value.trim() || "個", dueDate = $("f-due").value, memo = $("f-memo").value.trim();
+        if (!name || target <= 0) return toast("入力内容を確認してください", "error");
+        $("item-modal").classList.add("hidden");
+        writeDb(async () => {
+          if (id) { await updateDoc(doc(db, COL, id), { name, target, unit, dueDate, memo }); toast(`「${name}」を更新しました`, "success"); }
+          else { const nid = gId("it"); await setDoc(doc(db, COL, nid), { id: nid, name, target, unit, dueDate, memo, createdAt: new Date().toISOString(), logs: [] }); toast(`「${name}」を登録しました`, "success"); }
+        });
+      };
+
+      $("memo-form").onsubmit = e => {
+        e.preventDefault();
+        const id = $("m-id").value, memo = $("m-text").value.trim();
+        $("memo-modal").classList.add("hidden");
+        writeDb(async () => { await updateDoc(doc(db, COL, id), { memo }); toast("メモを保存しました", "success"); });
+      };
+
+      $("log-form").onsubmit = e => {
+        e.preventDefault();
+        const iid = $("l-iid").value, lid = $("l-lid").value, date = $("l-date").value, qty = rN($("l-qty").value), note = $("l-note").value.trim();
+        const it = st.items.find(x => x.id === iid);
+        if (!it || !date || qty <= 0) return toast("入力内容を確認してください", "error");
+        const logs = it.logs.map(l => l.id === lid ? { ...l, date, qty, note } : l);
+        $("log-modal").classList.add("hidden");
+        writeDb(async () => { await updateDoc(doc(db, COL, iid), { logs }); toast("履歴を修正しました", "success"); });
+      };
+
+      $("summary-cards").onclick = e => {
+        const b = e.target.closest("[data-act='flt']");
+        if (b) { st.filter = b.dataset.k; saveUi(); renderAll(); }
+      };
+
+      const box = $("items-container");
+      box.oninput = e => {
+        const el = e.target.closest("[data-df]"); if (!el) return;
+        drafts[el.dataset.id] = drafts[el.dataset.id] || { date: today(), qty: "", note: "" };
+        drafts[el.dataset.id][el.dataset.df] = el.value;
+      };
+      box.onclick = e => {
+        const b = e.target.closest("[data-act]"); if (!b) return;
+        const act = b.dataset.act, id = b.dataset.id, lid = b.dataset.lid;
+        if (act === "add") openItemModal(null);
+        else if (act === "smp") putSamples();
+        else if (act === "rst") { st.filter = "all"; st.search = ""; sI.value = ""; sC.classList.add("hidden"); saveUi(); renderAll(); }
+        else if (act === "ei") openItemModal(id);
+        else if (act === "em") { const it = st.items.find(x => x.id === id); if (!it) return; $("m-id").value = it.id; $("m-name").textContent = it.name; $("m-text").value = it.memo||""; $("memo-modal").classList.remove("hidden"); }
+        else if (act === "di") {
+          const it = st.items.find(x => x.id === id); if (!it) return;
+          openConfirm({ title: "アイテム削除", msg: "クラウド上の履歴もすべて削除されます。", det: `<strong>${esc(it.name)}</strong><div>累計：${fN(metrics(it).total)} ${esc(it.unit)}</div>`, okTxt: "削除", onOk: () => writeDb(async () => { await deleteDoc(doc(db, COL, id)); toast("削除しました"); }) });
+        } else if (act === "el") {
+          const it = st.items.find(x => x.id === id), lg = it?.logs.find(l => l.id === lid); if (!lg) return;
+          $("l-iid").value = it.id; $("l-lid").value = lg.id; $("l-name").textContent = it.name; $("l-unit").textContent = it.unit;
+          $("l-date").value = lg.date; $("l-qty").value = lg.qty; $("l-note").value = lg.note||""; $("log-modal").classList.remove("hidden");
+        } else if (act === "dl") {
+          const it = st.items.find(x => x.id === id), lg = it?.logs.find(l => l.id === lid); if (!lg) return;
+          openConfirm({ title: "記録を削除", msg: "累計生産数も再計算されます。", det: `${dDisp(lg.date)}：+${fN(lg.qty)} ${esc(it.unit)}`, okTxt: "削除", onOk: () => writeDb(async () => { await updateDoc(doc(db, COL, id), { logs: it.logs.filter(l => l.id !== lid) }); toast("削除しました"); }) });
+        } else if (act === "togh") {
+          st.openH = st.openH.includes(id) ? st.openH.filter(x => x !== id) : [...st.openH, id];
+          saveUi(); renderItems();
+        } else if (act === "qa" || act === "qc") {
+          const inp = b.closest("form")?.querySelector("input[name='qty']"); if (!inp) return;
+          const v = act === "qc" ? "" : rN((Number(inp.value)||0) + Number(b.dataset.amt));
+          inp.value = v; drafts[id] = drafts[id] || { date: today(), qty: "", note: "" }; drafts[id].qty = String(v);
+        }
+      };
+      box.onsubmit = e => {
+        const f = e.target.closest("form[data-act='alog']"); if (!f) return; e.preventDefault();
+        const id = f.dataset.id, it = st.items.find(x => x.id === id); if (!it) return;
+        const date = f.querySelector("input[name='date']").value || today(), qty = rN(f.querySelector("input[name='qty']").value), note = f.querySelector("input[name='note']").value.trim();
+        if (qty <= 0) return toast("0より大きい数値を入力してください", "error");
+        delete drafts[id];
+        writeDb(async () => {
+          await updateDoc(doc(db, COL, id), { logs: arrayUnion({ id: gId("lg"), date, qty, note, createdAt: new Date().toISOString() }) });
+          toast(`+${fN(qty)} ${it.unit} を記録しました`, "success");
+        });
+      };
+
+      $("btn-bk-json").onclick = () => { dl(`生産バックアップ_${fStamp()}.json`, JSON.stringify({ app: "factory-tracker", version: 1, exportedAt: new Date().toISOString(), items: st.items }, null, 2), "application/json;charset=utf-8"); toast("JSONを保存しました", "success"); };
+      $("btn-rs-json").onclick = () => $("rs-file").click();
+      $("rs-file").onchange = e => {
+        const file = e.target.files?.[0]; if (!file) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            const p = JSON.parse(String(rd.result)), raw = Array.isArray(p) ? p : (Array.isArray(p?.items) ? p.items : null);
+            if (!raw) throw 0;
+            const items = sanitize(raw);
+            openConfirm({
+              title: "JSONからクラウドへ復元", msg: "現在のクラウドデータを上書き復元しますか？", det: `${esc(file.name)}（${items.length}件）`,
+              okTxt: "上書き復元", okCls: "bg-blue-600", icon: "upload", iCls: "bg-blue-100 text-blue-700",
+              onOk: () => writeDb(async () => {
+                const ops = [...st.items.map(o => ({ t: "d", id: o.id })), ...items.map(n => ({ t: "s", it: n }))];
+                for (let i = 0; i < ops.length; i += 400) {
+                  const b = writeBatch(db);
+                  ops.slice(i, i + 400).forEach(op => op.t === "d" ? b.delete(doc(db, COL, op.id)) : b.set(doc(db, COL, op.it.id), op.it));
+                  await b.commit();
+                }
+                toast("クラウドへ復元しました", "success");
+              })
+            });
+          } catch { toast("JSONの読み込みに失敗しました", "error"); } finally { e.target.value = ""; }
+        };
+        rd.readAsText(file, "UTF-8");
+      };
+
+      $("btn-csv-sum").onclick = () => {
+        if (!st.items.length) return toast("アイテムがありません", "error");
+        const rows = st.items.map(it => { const m = metrics(it); return [it.name, m.done?"達成済":(m.diff!==null&&m.diff<0?"期限超過":"未完了"), m.total, m.target, m.rem, m.exc, it.unit, m.rate, it.dueDate||"期限なし", m.diff??"", m.pace?(m.pace.over?"超過":m.pace.perDay):"", it.memo||"", it.logs.length]; });
+        dl(`生産サマリー_${fStamp()}.csv`, mkCsv(["アイテム名","状態","累計","目標","残り","超過","単位","達成率(%)","期限日","残り日数","1日ペース","メモ","記録数"], rows), "text/csv;charset=utf-8");
+      };
+      $("btn-csv-log").onclick = () => {
+        const list = []; st.items.forEach(it => { const m = metrics(it); it.logs.forEach(l => list.push({ k: `${l.date}_${l.createdAt}`, r: [l.date, it.name, l.qty, it.unit, l.note||"", m.target, m.total, it.dueDate||"期限なし"] })); });
+        if (!list.length) return toast("日別履歴がありません", "error");
+        list.sort((a,b) => b.k.localeCompare(a.k));
+        dl(`生産日別履歴_${fStamp()}.csv`, mkCsv(["生産日","アイテム名","生産数","単位","一言メモ","目標数","累計数","期限日"], list.map(x => x.r)), "text/csv;charset=utf-8");
+      };
+
+      $("btn-share-cfg").onclick = async () => {
+        if (!activeCfg) return;
+        const url = `${location.origin}${location.pathname}#cfg=${btoa(JSON.stringify(activeCfg))}`;
+        try { await navigator.clipboard.writeText(url); toast("設定入りURLをコピーしました！", "success"); }
+        catch { prompt("このURLをコピーして他の端末に送ってください", url); }
+      };
+
+      $("btn-save-cfg").onclick = () => {
+        const raw = $("cfg-paste").value, keys = ["apiKey","authDomain","projectId","storageBucket","messagingSenderId","appId"], cfg = {};
+        keys.forEach(k => { const m = raw.match(new RegExp(`["']?${k}["']?\\s*:\\s*["']([^"']+)["']`)); if (m) cfg[k] = m[1].trim(); });
+        if (!cfg.apiKey || !cfg.projectId || !cfg.appId) {
+          $("cfg-err").textContent = "apiKey / projectId / appId が見つかりません。firebaseConfig の { ... } 全体を貼り付けてください。";
+          $("cfg-err").classList.remove("hidden"); return;
+        }
+        localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+        location.reload();
+      };
+    }
+
+    initUi();
+    if (location.hash.startsWith("#cfg=")) {
+      try {
+        const decoded = JSON.parse(atob(location.hash.slice(5)));
+        if (decoded?.apiKey && decoded?.projectId) localStorage.setItem(CFG_KEY, JSON.stringify(decoded));
+        history.replaceState(null, "", location.pathname + location.search);
+      } catch {}
+    }
+    let cfg = HARDCODED_CFG.apiKey ? HARDCODED_CFG : null;
+    if (!cfg) { try { cfg = JSON.parse(localStorage.getItem(CFG_KEY) || "null"); } catch {} }
+    if (cfg?.apiKey && cfg?.projectId) startFirebase(cfg);
+    else { $("setup-screen").classList.remove("hidden"); lucide?.createIcons(); }
+  </script>
+</body>
+</html>
